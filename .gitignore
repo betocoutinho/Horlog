@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-electron/
+data/
+*.sqlite
+*.db
+.DS_Store
