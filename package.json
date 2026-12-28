@@ -1,0 +1,40 @@
+{
+  "name": "horlog",
+  "version": "1.0.0",
+  "description": "Horlog — Aplicativo desktop para apontamento de horas por projeto e item",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev:server": "tsx watch server/index.ts",
+    "dev:web": "vite",
+    "dev": "concurrently -k -n api,web,electron -c blue,green,magenta \"npm run dev:server\" \"npm run dev:web\" \"wait-on http://localhost:5173 http://localhost:3456/api/health && npm run build:electron && HORLOG_DEV=1 electron .\"",
+    "dev:browser": "concurrently -k -n api,web -c blue,green \"npm run dev:server\" \"npm run dev:web\"",
+    "build:web": "tsc -p tsconfig.json --noEmit && vite build",
+    "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:sql.js --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/preload.cjs",
+    "build": "npm run build:web && npm run build:electron",
+    "start": "npm run build && electron .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "sql.js": "^1.13.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.21",
+    "@types/react": "^19.1.5",
+    "@types/react-dom": "^19.1.5",
+    "@types/sql.js": "^1.4.9",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "electron": "^36.2.1",
+    "esbuild": "^0.25.4",
+    "tailwindcss": "^4.1.7",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4",
+    "wait-on": "^8.0.3"
+  }
+}
