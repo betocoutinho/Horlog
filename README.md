@@ -1,28 +1,47 @@
 # Horlog
 
-Aplicativo desktop (Electron + React + TypeScript + SQLite) para apontamento de horas por projeto e item de desenvolvimento.
+Aplicativo desktop (Electron + React + TypeScript + SQLite) para apontamento de horas em projetos **SAP RICEFW**, com controle por fase e atividades fora de RICEFW.
 
 ## Funcionalidades
 
-- **Múltiplos projetos**: cadastro, edição, exclusão, cliente/equipe e cor identificadora.
-- **Itens de desenvolvimento por projeto**: controle de status (`A fazer`, `Em andamento`, `Concluído`), horas estimadas e barra de progresso (realizado vs. estimado).
-- **Cronômetro (Play / Pause / Salvar)** + **Apontamento manual de horas**: barra persistente no topo do app e histórico completo com filtros.
-- **Dashboard**: resumo de horas (hoje, 7 dias, 30 dias, geral), gráfico diário dos últimos 14 dias e detalhamento por projeto e item.
-- **Relatórios**: exportação em **CSV** e **JSON** filtrados por projeto e período.
-- **Banco de dados local SQLite** com backend Node/API embutido.
+- **Múltiplos projetos SAP**: cadastro, edição, exclusão, cliente/equipe e cor identificadora.
+- **Itens RICEFW (`R/I/C/E/F/W`)**: código opcional, status (`A fazer`, `Em andamento`, `Concluído`) e horas estimadas.
+- **Fases por RICEFW**: criação automática das fases padrão SAP (**Critério de Entrada**, **Desenho Técnico**, **Desenvolvimento**, **Teste Unitário**) + suporte a fases customizadas, com horas contabilizadas individualmente por fase.
+- **Outras atividades do projeto (fora de RICEFW)**: apontamento de **Reunião**, **Pausa**, **Inatividade** e **Outra atividade** diretamente no projeto.
+- **Cronômetro (Play / Pause / Salvar)** + **Apontamento manual de horas**.
+- **Dashboard SAP**: visão **Geral** ou **Por Projeto**, gráfico de 14 dias, horas por fase e distribuição por tipo de atividade.
+- **Relatórios**: exportação em **CSV** e **JSON** filtrados por projeto, atividade, fase e período.
+- **Banco de dados local SQLite** embutido (100% offline, sem envio de dados externos).
 
-## Como executar
+## Download
+
+Os instaladores para Windows estão disponíveis na página de [Releases](https://github.com/betocoutinho/Horlog/releases).
+
+## Desenvolvimento local
 
 ```bash
 # Instalar dependências
 npm install
 
-# Rodar o aplicativo desktop (API + Vite + Electron)
+# Rodar o aplicativo desktop em modo dev (API + Vite + Electron)
 npm run dev
 
 # Build de produção e iniciar o app desktop
 npm start
 
-# Rodar os testes automatizados da API + SQLite
+# Gerar instalador Windows (.exe)
+npm run dist:win
+
+# Rodar testes automatizados da API + SQLite
 npm test
 ```
+
+## Assinatura de Código (Code Signing)
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Consulte nossa [Política de Assinatura de Código e Privacidade](./CODE_SIGNING_POLICY.md).
+
+## Licença
+
+Distribuído sob a licença [MIT](./LICENSE).
