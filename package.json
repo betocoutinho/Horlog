@@ -13,9 +13,9 @@
     "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:sql.js --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/preload.cjs",
     "build": "npm run build:web && npm run build:electron",
     "start": "npm run build && ELECTRON_RUN_AS_NODE= electron .",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win",
-    "dist:all": "npm run build && electron-builder --mac --win",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "dist:all": "npm run build && electron-builder --mac --win --publish never",
     "test": "vitest run"
   },
   "build": {
