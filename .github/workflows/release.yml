@@ -1,4 +1,4 @@
-name: Release Horlog (macOS & Windows)
+name: Release Horlog (Windows)
 
 on:
   push:
@@ -10,39 +10,6 @@ permissions:
   contents: write
 
 jobs:
-  build-mac:
-    name: Build macOS Installer (.dmg / .zip)
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Run tests
-        run: npm test
-
-      - name: Build macOS installers
-        run: npm run dist:mac
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: horlog-mac
-          path: |
-            release/*.dmg
-            release/*.zip
-          if-no-files-found: error
-
   build-win:
     name: Build Windows Installer (.exe)
     runs-on: windows-latest
@@ -77,15 +44,15 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-mac, build-win]
+    needs: [build-win]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
+      - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
+          name: horlog-win
           path: artifacts
-          merge-multiple: true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -95,9 +62,7 @@ jobs:
           body: |
             ## Horlog ${{ github.ref_name }} — Apontamento de Horas SAP RICEFW
 
-            ### Instaladores incluídos
-            - **macOS (Apple Silicon M1/M2/M3/M4):** `Horlog-*-mac-arm64.dmg`
-            - **macOS (Intel):** `Horlog-*-mac-x64.dmg`
+            ### Instalador incluído
             - **Windows (64-bit):** `Horlog-Setup-*-win-x64.exe`
 
             ### Principais recursos
@@ -108,6 +73,4 @@ jobs:
             - **Dashboard** com visão **Geral** ou **Por Projeto**, gráfico de 14 dias, horas por fase e por atividade.
             - **Relatórios** com exportação em **CSV** e **JSON** e banco local **SQLite** embutido.
           files: |
-            artifacts/*.dmg
-            artifacts/*.zip
             artifacts/*.exe
