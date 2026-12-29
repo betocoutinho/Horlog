@@ -8,7 +8,7 @@ let server: http.Server;
 let baseUrl: string;
 
 beforeAll(async () => {
-  db = await HorlogDatabase.open(null); // in-memory SQLite for fast tests
+  db = await HorlogDatabase.open(null);
   server = createApiServer(db);
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', () => {
@@ -26,108 +26,157 @@ afterAll(() => {
   db.close();
 });
 
-describe('Horlog API + SQLite', () => {
-  it('creates multiple projects, items, time entries, dashboard summary, and exports CSV/JSON', async () => {
-    // 1. Create two projects
+describe('Horlog SAP RICEFW + Phases API + SQLite', () => {
+  it('creates SAP projects, RICEFW items with 4 default phases, logs hours per phase, and exports CSV/JSON', async () => {
+    // 1. Create SAP project
     const p1Res = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Portal Web', client: 'Acme', color: '#6366f1' }),
+      body: JSON.stringify({ name: 'Migração S/4HANA', client: 'Acme', color: '#6366f1' }),
     });
     expect(p1Res.status).toBe(201);
     const p1 = await p1Res.json();
 
-    const p2Res = await fetch(`${baseUrl}/api/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'App Mobile', client: 'Interno', color: '#10b981' }),
-    });
-    expect(p2Res.status).toBe(201);
-    const p2 = await p2Res.json();
-
-    // 2. Create multiple items under project 1
-    const i1Res = await fetch(`${baseUrl}/api/items`, {
+    // 2. Create RICEFW with phase estimates
+    const r1Res = await fetch(`${baseUrl}/api/items`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         project_id: p1.id,
-        title: 'Autenticação OAuth',
+        code: 'INT-012',
+        ricefw_type: 'I',
+        title: 'Integração NF-e SEFAZ',
         status: 'in_progress',
-        estimated_hours: 8,
+        phases: [
+          { name: 'Critério de Entrada', estimated_hours: 2 },
+          { name: 'Desenho Técnico', estimated_hours: 6 },
+          { name: 'Desenvolvimento', estimated_hours: 16 },
+          { name: 'Teste Unitário', estimated_hours: 4 },
+        ],
       }),
     });
-    expect(i1Res.status).toBe(201);
-    const i1 = await i1Res.json();
+    expect(r1Res.status).toBe(201);
+    const r1 = await r1Res.json();
+    expect(r1.code).toBe('INT-012');
+    expect(r1.ricefw_type).toBe('I');
+    expect(r1.estimated_hours).toBe(28);
+    expect(r1.phases).toHaveLength(4);
+    expect(r1.phases.map((ph: { name: string }) => ph.name)).toEqual([
+      'Critério de Entrada',
+      'Desenho Técnico',
+      'Desenvolvimento',
+      'Teste Unitário',
+    ]);
 
-    const i2Res = await fetch(`${baseUrl}/api/items`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: p1.id,
-        title: 'Tela de Checkout',
-        status: 'done',
-        estimated_hours: 12,
-      }),
-    });
-    expect(i2Res.status).toBe(201);
-    const i2 = await i2Res.json();
+    const desenhoPhase = r1.phases.find((ph: { name: string }) => ph.name === 'Desenho Técnico');
+    const devPhase = r1.phases.find((ph: { name: string }) => ph.name === 'Desenvolvimento');
 
-    // 3. Log manual and timer entries
+    // 3. Log hours into specific phases
     const today = new Date().toISOString();
     const e1Res = await fetch(`${baseUrl}/api/entries`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         project_id: p1.id,
-        item_id: i1.id,
+        item_id: r1.id,
+        phase_id: desenhoPhase.id,
         started_at: today,
         duration_seconds: 5400, // 1h30m
-        notes: 'Integração com provider OAuth',
+        notes: 'Especificação técnica de mapeamento XML',
         source: 'timer',
       }),
     });
     expect(e1Res.status).toBe(201);
+    const e1 = await e1Res.json();
+    expect(e1.phase_name).toBe('Desenho Técnico');
 
     const e2Res = await fetch(`${baseUrl}/api/entries`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         project_id: p1.id,
-        item_id: i2.id,
+        item_id: r1.id,
+        phase_id: devPhase.id,
         started_at: today,
-        duration_seconds: 3600, // 1h
-        notes: 'Finalização de layout',
+        duration_seconds: 7200, // 2h
+        notes: 'Implementação da classe ABAP proxy',
         source: 'manual',
       }),
     });
     expect(e2Res.status).toBe(201);
 
-    // 4. Verify dashboard totals
-    const dashRes = await fetch(`${baseUrl}/api/dashboard`);
-    expect(dashRes.status).toBe(200);
-    const dash = await dashRes.json();
-    expect(dash.active_projects_count).toBe(2);
-    expect(dash.total_items_count).toBe(2);
-    expect(dash.done_items_count).toBe(1);
-    expect(dash.total_seconds).toBe(9000);
-    expect(dash.total_estimated_hours).toBe(20);
+    // 4. Verify item totals & per-phase totals
+    const refreshedItem = await (await fetch(`${baseUrl}/api/items/${r1.id}`)).json();
+    expect(refreshedItem.total_seconds).toBe(12600);
+    const refreshedDesenho = refreshedItem.phases.find(
+      (ph: { id: number }) => ph.id === desenhoPhase.id,
+    );
+    const refreshedDev = refreshedItem.phases.find(
+      (ph: { id: number }) => ph.id === devPhase.id,
+    );
+    expect(refreshedDesenho.total_seconds).toBe(5400);
+    expect(refreshedDev.total_seconds).toBe(7200);
 
-    // 5. Verify CSV & JSON export
+    // 5. Verify dashboard phase aggregation (general and filtered by project)
+    const p2Res = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Rollout FI', client: 'Beta', color: '#10b981' }),
+    });
+    const p2 = await p2Res.json();
+
+    const dash = await (await fetch(`${baseUrl}/api/dashboard`)).json();
+    expect(dash.active_projects_count).toBe(2);
+    expect(dash.total_seconds).toBe(12600);
+    const dashDesenho = dash.by_phase.find(
+      (ph: { name: string }) => ph.name === 'Desenho Técnico',
+    );
+    const dashDev = dash.by_phase.find(
+      (ph: { name: string }) => ph.name === 'Desenvolvimento',
+    );
+    expect(dashDesenho.total_seconds).toBe(5400);
+    expect(dashDev.total_seconds).toBe(7200);
+
+    const dashP2 = await (await fetch(`${baseUrl}/api/dashboard?projectId=${p2.id}`)).json();
+    expect(dashP2.active_projects_count).toBe(1);
+    expect(dashP2.total_seconds).toBe(0);
+    expect(dashP2.by_project).toHaveLength(1);
+    expect(dashP2.by_project[0].id).toBe(p2.id);
+
+    // 6. Log non-RICEFW project activities (Reunião, Pausa, Inatividade) without item_id
+    const mRes = await fetch(`${baseUrl}/api/entries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_id: p1.id,
+        activity_type: 'reuniao',
+        started_at: today,
+        duration_seconds: 1800, // 30m
+        notes: 'Daily de alinhamento SAP',
+        source: 'manual',
+      }),
+    });
+    expect(mRes.status).toBe(201);
+    const mEntry = await mRes.json();
+    expect(mEntry.item_id).toBeNull();
+    expect(mEntry.activity_type).toBe('reuniao');
+
+    const dashAfter = await (await fetch(`${baseUrl}/api/dashboard?projectId=${p1.id}`)).json();
+    expect(dashAfter.total_seconds).toBe(14400);
+    expect(dashAfter.by_project[0].non_ricefw_seconds).toBe(1800);
+    const reuniaoAgg = dashAfter.by_activity.find(
+      (a: { activity_type: string }) => a.activity_type === 'reuniao',
+    );
+    expect(reuniaoAgg.total_seconds).toBe(1800);
+
+    // 7. Verify CSV export includes Activity, RICEFW, and Phase columns
     const csvRes = await fetch(`${baseUrl}/api/reports/export?format=csv&projectId=${p1.id}`);
     expect(csvRes.status).toBe(200);
     const csvText = await csvRes.text();
-    expect(csvText).toContain('Portal Web');
-    expect(csvText).toContain('Autenticação OAuth');
-    expect(csvText).toContain('01:30:00');
-
-    const jsonRes = await fetch(`${baseUrl}/api/reports/export?format=json`);
-    expect(jsonRes.status).toBe(200);
-    const jsonPayload = await jsonRes.json();
-    expect(jsonPayload.total_entries).toBe(2);
-    expect(jsonPayload.total_hours).toBe(2.5);
-
-    // Verify p2 is clean
-    const p2ListRes = await fetch(`${baseUrl}/api/items?projectId=${p2.id}`);
-    expect((await p2ListRes.json()).length).toBe(0);
+    expect(csvText).toContain('Atividade,Tipo RICEFW,Codigo,RICEFW,Fase');
+    expect(csvText).toContain('INT-012');
+    expect(csvText).toContain('Desenho Técnico');
+    expect(csvText).toContain('Desenvolvimento');
+    expect(csvText).toContain('Reunião');
   });
 });

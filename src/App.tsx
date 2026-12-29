@@ -9,17 +9,21 @@ import {
 } from 'lucide-react';
 import type {
   ActiveTimerState,
+  ActivityType,
   DashboardSummary,
+  ItemPhase,
   ItemStatus,
   Project,
   ProjectItem,
+  RicefwType,
   TimeEntry,
 } from '../shared/types';
 import { api } from './lib/api';
-import { getStatusMeta } from './lib/format';
+import { getActivityMeta, getStatusMeta } from './lib/format';
 import { TimerBar } from './components/TimerBar';
 import { ProjectModal } from './components/ProjectModal';
 import { ItemModal } from './components/ItemModal';
+import { PhaseModal } from './components/PhaseModal';
 import { ManualEntryModal } from './components/ManualEntryModal';
 import { DashboardView, getPeriodRange } from './views/DashboardView';
 import { ProjectsView } from './views/ProjectsView';
@@ -29,13 +33,15 @@ import { ReportsView } from './views/ReportsView';
 type Tab = 'dashboard' | 'projects' | 'entries' | 'reports';
 type PeriodKey = 'all' | '7d' | '30d' | 'today';
 
-const TIMER_STORAGE_KEY = 'horlog_active_timer_v1';
+const TIMER_STORAGE_KEY = 'horlog_active_timer_v3';
 
 function loadSavedTimer(): ActiveTimerState | null {
   try {
     const raw = localStorage.getItem(TIMER_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as ActiveTimerState;
+    const parsed = JSON.parse(raw) as ActiveTimerState;
+    if (!parsed.activityType) return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -44,6 +50,7 @@ function loadSavedTimer(): ActiveTimerState | null {
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard');
   const [period, setPeriod] = useState<PeriodKey>('30d');
+  const [dashboardProjectId, setDashboardProjectId] = useState<number | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -62,10 +69,17 @@ export default function App() {
     project?: Project;
     item?: ProjectItem | null;
   }>({ open: false });
+  const [phaseModal, setPhaseModal] = useState<{
+    open: boolean;
+    item?: ProjectItem;
+    phase?: ItemPhase | null;
+  }>({ open: false });
   const [entryModal, setEntryModal] = useState<{
     open: boolean;
     defaultProjectId?: number;
     defaultItemId?: number;
+    defaultPhaseId?: number;
+    defaultActivityType?: ActivityType;
     entry?: TimeEntry | null;
   }>({ open: false });
 
@@ -107,14 +121,20 @@ export default function App() {
     : 0;
 
   const refreshAll = useCallback(
-    async (currentPeriod: PeriodKey = period) => {
+    async (
+      currentPeriod: PeriodKey = period,
+      currentDashProjectId: number | null = dashboardProjectId,
+    ) => {
       try {
         const range = getPeriodRange(currentPeriod);
         const [projList, itemList, entryList, dash] = await Promise.all([
           api.listProjects(),
           api.listItems(),
           api.listEntries(),
-          api.getDashboard(range),
+          api.getDashboard({
+            ...range,
+            projectId: currentDashProjectId ?? undefined,
+          }),
         ]);
         setProjects(projList);
         setItems(itemList);
@@ -129,27 +149,72 @@ export default function App() {
         setLoading(false);
       }
     },
-    [period, showToast],
+    [period, dashboardProjectId, showToast],
   );
 
   useEffect(() => {
-    refreshAll(period);
-  }, [period, refreshAll]);
+    refreshAll(period, dashboardProjectId);
+  }, [period, dashboardProjectId, refreshAll]);
 
   // Timer handlers
-  async function handleStartTimer(project: Project, item: ProjectItem) {
+  async function handleStartTimer(project: Project, item: ProjectItem, phase: ItemPhase) {
     if (activeTimer) {
+      const currentLabel =
+        activeTimer.activityType === 'ricefw'
+          ? `${activeTimer.itemTitle} (${activeTimer.phaseName})`
+          : `${activeTimer.projectName} — ${getActivityMeta(activeTimer.activityType).label}`;
       const confirmSwitch = window.confirm(
-        `Já existe um cronômetro ativo em "${activeTimer.itemTitle}". Deseja salvar o tempo atual e iniciar em "${item.title}"?`,
+        `Já existe um cronômetro ativo em "${currentLabel}". Deseja salvar o tempo atual e iniciar em "${item.title} (${phase.name})"?`,
       );
       if (!confirmSwitch) return;
       await handleStopAndSaveTimer();
     }
 
-    // Automatically move item from "todo" to "in_progress" when starting timer
+    // Automatically move phase and RICEFW from "todo" to "in_progress"
+    let changed = false;
+    if (phase.status === 'todo') {
+      await api.updatePhase(phase.id, { status: 'in_progress' });
+      changed = true;
+    }
     if (item.status === 'todo') {
       await api.updateItem(item.id, { status: 'in_progress' });
-      await refreshAll();
+      changed = true;
+    }
+    if (changed) await refreshAll();
+
+    const now = Date.now();
+    setNowMs(now);
+    setActiveTimer({
+      projectId: project.id,
+      projectName: project.name,
+      projectColor: project.color,
+      activityType: 'ricefw',
+      itemId: item.id,
+      itemCode: item.code,
+      itemRicefwType: item.ricefw_type,
+      itemTitle: item.title,
+      phaseId: phase.id,
+      phaseName: phase.name,
+      startedAt: new Date(now).toISOString(),
+      accumulatedSeconds: 0,
+      resumedAt: now,
+      notes: '',
+    });
+    showToast(`Cronômetro iniciado em ${phase.name} (${item.title})`);
+  }
+
+  async function handleStartActivityTimer(project: Project, activityType: ActivityType) {
+    const label = getActivityMeta(activityType).label;
+    if (activeTimer) {
+      const currentLabel =
+        activeTimer.activityType === 'ricefw'
+          ? `${activeTimer.itemTitle} (${activeTimer.phaseName})`
+          : `${activeTimer.projectName} — ${getActivityMeta(activeTimer.activityType).label}`;
+      const confirmSwitch = window.confirm(
+        `Já existe um cronômetro ativo em "${currentLabel}". Deseja salvar o tempo atual e iniciar "${label}"?`,
+      );
+      if (!confirmSwitch) return;
+      await handleStopAndSaveTimer();
     }
 
     const now = Date.now();
@@ -158,14 +223,19 @@ export default function App() {
       projectId: project.id,
       projectName: project.name,
       projectColor: project.color,
-      itemId: item.id,
-      itemTitle: item.title,
+      activityType,
+      itemId: null,
+      itemCode: '',
+      itemRicefwType: null,
+      itemTitle: '',
+      phaseId: null,
+      phaseName: '',
       startedAt: new Date(now).toISOString(),
       accumulatedSeconds: 0,
       resumedAt: now,
       notes: '',
     });
-    showToast(`Cronômetro iniciado em "${item.title}"`);
+    showToast(`Cronômetro iniciado: ${label} (${project.name})`);
   }
 
   function handlePauseTimer() {
@@ -200,6 +270,8 @@ export default function App() {
       await api.createEntry({
         project_id: activeTimer.projectId,
         item_id: activeTimer.itemId,
+        phase_id: activeTimer.phaseId,
+        activity_type: activeTimer.activityType,
         started_at: activeTimer.startedAt,
         ended_at: new Date().toISOString(),
         duration_seconds: total,
@@ -243,29 +315,33 @@ export default function App() {
   async function handleDeleteProject(project: Project) {
     if (
       !window.confirm(
-        `Excluir o projeto "${project.name}"? Todos os itens e apontamentos deste projeto também serão removidos.`,
+        `Excluir o projeto "${project.name}"? Todas as RICEFWs, fases e apontamentos deste projeto também serão removidos.`,
       )
     ) {
       return;
     }
     await api.deleteProject(project.id);
     if (selectedProjectId === project.id) setSelectedProjectId(null);
+    if (dashboardProjectId === project.id) setDashboardProjectId(null);
     await refreshAll();
     showToast('Projeto excluído');
   }
 
   async function handleSaveItem(data: {
+    code: string;
+    ricefw_type: RicefwType;
     title: string;
     description: string;
     status: ItemStatus;
     estimated_hours: number;
+    phases?: { name: string; estimated_hours: number }[];
   }) {
     if (itemModal.item) {
       await api.updateItem(itemModal.item.id, data);
-      showToast('Item atualizado!');
+      showToast('RICEFW atualizada!');
     } else if (itemModal.project) {
       await api.createItem({ project_id: itemModal.project.id, ...data });
-      showToast('Item adicionado!');
+      showToast('RICEFW criada com as fases SAP!');
     }
     await refreshAll();
   }
@@ -273,14 +349,14 @@ export default function App() {
   async function handleDeleteItem(item: ProjectItem) {
     if (
       !window.confirm(
-        `Excluir o item "${item.title}" e todos os seus apontamentos de horas?`,
+        `Excluir a RICEFW "${item.title}" e todos os seus apontamentos de horas?`,
       )
     ) {
       return;
     }
     await api.deleteItem(item.id);
     await refreshAll();
-    showToast('Item excluído');
+    showToast('RICEFW excluída');
   }
 
   async function handleCycleItemStatus(item: ProjectItem) {
@@ -289,9 +365,39 @@ export default function App() {
     await refreshAll();
   }
 
+  async function handleSavePhase(data: {
+    name: string;
+    status: ItemStatus;
+    estimated_hours: number;
+  }) {
+    if (phaseModal.phase) {
+      await api.updatePhase(phaseModal.phase.id, data);
+      showToast('Fase atualizada!');
+    } else if (phaseModal.item) {
+      await api.createPhase({ item_id: phaseModal.item.id, ...data });
+      showToast('Fase adicionada!');
+    }
+    await refreshAll();
+  }
+
+  async function handleDeletePhase(phase: ItemPhase) {
+    if (!window.confirm(`Remover a fase "${phase.name}"?`)) return;
+    await api.deletePhase(phase.id);
+    await refreshAll();
+    showToast('Fase removida');
+  }
+
+  async function handleCyclePhaseStatus(phase: ItemPhase) {
+    const next = getStatusMeta(phase.status).next;
+    await api.updatePhase(phase.id, { status: next });
+    await refreshAll();
+  }
+
   async function handleSaveManualEntry(data: {
     project_id: number;
-    item_id: number;
+    item_id: number | null;
+    phase_id: number | null;
+    activity_type: ActivityType;
     started_at: string;
     duration_seconds: number;
     notes: string;
@@ -320,7 +426,6 @@ export default function App() {
     <div className="h-screen w-screen overflow-hidden flex bg-slate-950 text-slate-100">
       {/* Sidebar */}
       <aside className="w-64 shrink-0 border-r border-slate-800/90 bg-slate-950 flex flex-col">
-        {/* Top macOS traffic-light spacer + brand */}
         <div
           className={`drag-region px-5 pb-4 flex items-center gap-2.5 border-b border-slate-800/70 ${
             isMacDesktop ? 'pt-10' : 'pt-5'
@@ -333,7 +438,7 @@ export default function App() {
             <span className="text-base font-bold text-white tracking-tight block leading-none">
               Horlog
             </span>
-            <span className="text-[11px] text-slate-500">Apontamento de Horas</span>
+            <span className="text-[11px] text-slate-500">SAP RICEFW Tracker</span>
           </div>
         </div>
 
@@ -342,7 +447,7 @@ export default function App() {
           {(
             [
               ['dashboard', 'Dashboard', LayoutDashboard],
-              ['projects', 'Projetos', FolderKanban],
+              ['projects', 'Projetos SAP', FolderKanban],
               ['entries', 'Apontamentos', BarChart3],
               ['reports', 'Relatórios', FileBarChart],
             ] as const
@@ -462,6 +567,9 @@ export default function App() {
               {tab === 'dashboard' && (
                 <DashboardView
                   dashboard={dashboard}
+                  projects={projects}
+                  selectedProjectId={dashboardProjectId}
+                  onChangeDashboardProject={setDashboardProjectId}
                   period={period}
                   onChangePeriod={setPeriod}
                   onSelectProject={(id) => {
@@ -477,6 +585,7 @@ export default function App() {
                 <ProjectsView
                   projects={projects}
                   items={items}
+                  entries={entries}
                   selectedProjectId={selectedProjectId}
                   activeTimer={activeTimer}
                   onSelectProject={setSelectedProjectId}
@@ -487,12 +596,26 @@ export default function App() {
                   onEditItem={(project, item) => setItemModal({ open: true, project, item })}
                   onDeleteItem={handleDeleteItem}
                   onCycleItemStatus={handleCycleItemStatus}
+                  onCreatePhase={(item) => setPhaseModal({ open: true, item, phase: null })}
+                  onEditPhase={(item, phase) => setPhaseModal({ open: true, item, phase })}
+                  onDeletePhase={handleDeletePhase}
+                  onCyclePhaseStatus={handleCyclePhaseStatus}
                   onStartTimer={handleStartTimer}
-                  onManualEntryForItem={(project, item) =>
+                  onStartActivityTimer={handleStartActivityTimer}
+                  onManualEntryForPhase={(project, item, phase) =>
                     setEntryModal({
                       open: true,
                       defaultProjectId: project.id,
                       defaultItemId: item.id,
+                      defaultPhaseId: phase.id,
+                      defaultActivityType: 'ricefw',
+                    })
+                  }
+                  onManualEntryForActivity={(project, activityType) =>
+                    setEntryModal({
+                      open: true,
+                      defaultProjectId: project.id,
+                      defaultActivityType: activityType,
                     })
                   }
                 />
@@ -532,12 +655,23 @@ export default function App() {
         />
       )}
 
+      {phaseModal.open && phaseModal.item && (
+        <PhaseModal
+          itemTitle={phaseModal.item.title}
+          phase={phaseModal.phase}
+          onClose={() => setPhaseModal({ open: false })}
+          onSave={handleSavePhase}
+        />
+      )}
+
       {entryModal.open && (
         <ManualEntryModal
           projects={projects}
           allItems={items}
           defaultProjectId={entryModal.defaultProjectId}
           defaultItemId={entryModal.defaultItemId}
+          defaultPhaseId={entryModal.defaultPhaseId}
+          defaultActivityType={entryModal.defaultActivityType}
           entry={entryModal.entry}
           onClose={() => setEntryModal({ open: false })}
           onSave={handleSaveManualEntry}

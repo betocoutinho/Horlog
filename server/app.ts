@@ -2,7 +2,15 @@ import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { HorlogDatabase } from './db.js';
-import type { ItemStatus } from '../shared/types.js';
+import type { ActivityType, ItemStatus, RicefwType } from '../shared/types.js';
+
+const ACTIVITY_LABELS: Record<ActivityType, string> = {
+  ricefw: 'RICEFW',
+  reuniao: 'Reunião',
+  pausa: 'Pausa',
+  inatividade: 'Inatividade',
+  outra: 'Outra atividade',
+};
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -51,7 +59,6 @@ function sendCsv(res: ServerResponse, filename: string, csv: string): void {
     'Content-Disposition': `attachment; filename="${filename}"`,
     'Access-Control-Allow-Origin': '*',
   });
-  // UTF-8 BOM for Excel compatibility
   res.end('\uFEFF' + csv);
 }
 
@@ -91,7 +98,10 @@ function formatDurationHMS(seconds: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(process.cwd(), 'dist')): http.Server {
+export function createApiServer(
+  db: HorlogDatabase,
+  staticDir = path.resolve(process.cwd(), 'dist'),
+): http.Server {
   return http.createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') {
@@ -117,7 +127,9 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
       if (method === 'GET' && pathname === '/api/dashboard') {
         const from = url.searchParams.get('from') ?? undefined;
         const to = url.searchParams.get('to') ?? undefined;
-        return sendJson(res, 200, db.getDashboard({ from, to }));
+        const projectIdParam = url.searchParams.get('projectId');
+        const projectId = projectIdParam ? Number(projectIdParam) : undefined;
+        return sendJson(res, 200, db.getDashboard({ from, to, projectId }));
       }
 
       // ==================== PROJECTS ====================
@@ -168,7 +180,7 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
         }
       }
 
-      // ==================== ITEMS ====================
+      // ==================== ITEMS (RICEFW) ====================
       if (pathname === '/api/items') {
         if (method === 'GET') {
           const projectIdParam = url.searchParams.get('projectId');
@@ -178,14 +190,19 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
         if (method === 'POST') {
           const body = await readBody(req);
           if (!body.project_id || !body.title || typeof body.title !== 'string' || !body.title.trim()) {
-            return sendJson(res, 400, { error: 'Projeto e título do item são obrigatórios' });
+            return sendJson(res, 400, { error: 'Projeto e título da RICEFW são obrigatórios' });
           }
           const created = db.createItem({
             project_id: Number(body.project_id),
+            code: typeof body.code === 'string' ? body.code : '',
+            ricefw_type: (body.ricefw_type as RicefwType) ?? 'E',
             title: body.title,
             description: typeof body.description === 'string' ? body.description : '',
             status: (body.status as ItemStatus) ?? 'todo',
             estimated_hours: body.estimated_hours !== undefined ? Number(body.estimated_hours) : 0,
+            phases: Array.isArray(body.phases)
+              ? (body.phases as { name: string; estimated_hours?: number }[])
+              : undefined,
           });
           return sendJson(res, 201, created);
         }
@@ -196,24 +213,71 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
         const id = Number(itemMatch[1]);
         if (method === 'GET') {
           const item = db.getItem(id);
-          if (!item) return sendJson(res, 404, { error: 'Item não encontrado' });
+          if (!item) return sendJson(res, 404, { error: 'RICEFW não encontrada' });
           return sendJson(res, 200, item);
         }
         if (method === 'PUT' || method === 'PATCH') {
           const body = await readBody(req);
           const updated = db.updateItem(id, {
+            code: typeof body.code === 'string' ? body.code : undefined,
+            ricefw_type: body.ricefw_type as RicefwType | undefined,
             title: typeof body.title === 'string' ? body.title : undefined,
             description: typeof body.description === 'string' ? body.description : undefined,
             status: body.status as ItemStatus | undefined,
             estimated_hours:
               body.estimated_hours !== undefined ? Number(body.estimated_hours) : undefined,
           });
-          if (!updated) return sendJson(res, 404, { error: 'Item não encontrado' });
+          if (!updated) return sendJson(res, 404, { error: 'RICEFW não encontrada' });
           return sendJson(res, 200, updated);
         }
         if (method === 'DELETE') {
           const deleted = db.deleteItem(id);
-          if (!deleted) return sendJson(res, 404, { error: 'Item não encontrado' });
+          if (!deleted) return sendJson(res, 404, { error: 'RICEFW não encontrada' });
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      // ==================== PHASES ====================
+      if (pathname === '/api/phases') {
+        if (method === 'GET') {
+          const itemIdParam = url.searchParams.get('itemId');
+          const itemId = itemIdParam ? Number(itemIdParam) : undefined;
+          return sendJson(res, 200, db.listPhases(itemId));
+        }
+        if (method === 'POST') {
+          const body = await readBody(req);
+          if (!body.item_id || !body.name || typeof body.name !== 'string' || !body.name.trim()) {
+            return sendJson(res, 400, { error: 'RICEFW e nome da fase são obrigatórios' });
+          }
+          const created = db.createPhase({
+            item_id: Number(body.item_id),
+            name: body.name,
+            status: (body.status as ItemStatus) ?? 'todo',
+            estimated_hours: body.estimated_hours !== undefined ? Number(body.estimated_hours) : 0,
+            sort_order: body.sort_order !== undefined ? Number(body.sort_order) : undefined,
+          });
+          return sendJson(res, 201, created);
+        }
+      }
+
+      const phaseMatch = pathname.match(/^\/api\/phases\/(\d+)$/);
+      if (phaseMatch) {
+        const id = Number(phaseMatch[1]);
+        if (method === 'PUT' || method === 'PATCH') {
+          const body = await readBody(req);
+          const updated = db.updatePhase(id, {
+            name: typeof body.name === 'string' ? body.name : undefined,
+            status: body.status as ItemStatus | undefined,
+            estimated_hours:
+              body.estimated_hours !== undefined ? Number(body.estimated_hours) : undefined,
+            sort_order: body.sort_order !== undefined ? Number(body.sort_order) : undefined,
+          });
+          if (!updated) return sendJson(res, 404, { error: 'Fase não encontrada' });
+          return sendJson(res, 200, updated);
+        }
+        if (method === 'DELETE') {
+          const deleted = db.deletePhase(id);
+          if (!deleted) return sendJson(res, 404, { error: 'Fase não encontrada' });
           return sendJson(res, 200, { ok: true });
         }
       }
@@ -223,6 +287,9 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
         if (method === 'GET') {
           const projectIdParam = url.searchParams.get('projectId');
           const itemIdParam = url.searchParams.get('itemId');
+          const phaseIdParam = url.searchParams.get('phaseId');
+          const phaseName = url.searchParams.get('phaseName') ?? undefined;
+          const activityType = (url.searchParams.get('activityType') as ActivityType | null) ?? undefined;
           const from = url.searchParams.get('from') ?? undefined;
           const to = url.searchParams.get('to') ?? undefined;
           return sendJson(
@@ -231,6 +298,9 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
             db.listEntries({
               projectId: projectIdParam ? Number(projectIdParam) : undefined,
               itemId: itemIdParam ? Number(itemIdParam) : undefined,
+              phaseId: phaseIdParam ? Number(phaseIdParam) : undefined,
+              phaseName,
+              activityType,
               from,
               to,
             }),
@@ -239,18 +309,27 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
         if (method === 'POST') {
           const body = await readBody(req);
           const projectId = Number(body.project_id);
-          const itemId = Number(body.item_id);
+          const activityType = (body.activity_type as ActivityType | undefined) ?? (body.item_id ? 'ricefw' : 'outra');
+          const itemId = body.item_id !== undefined && body.item_id !== null ? Number(body.item_id) : null;
+          const phaseId = body.phase_id !== undefined && body.phase_id !== null ? Number(body.phase_id) : null;
           const durationSeconds = Number(body.duration_seconds);
 
-          if (!projectId || !itemId || Number.isNaN(durationSeconds) || durationSeconds <= 0) {
+          if (!projectId || Number.isNaN(durationSeconds) || durationSeconds <= 0) {
             return sendJson(res, 400, {
-              error: 'Projeto, item e duração maior que zero são obrigatórios',
+              error: 'Projeto e duração maior que zero são obrigatórios',
+            });
+          }
+          if (activityType === 'ricefw' && !itemId) {
+            return sendJson(res, 400, {
+              error: 'Selecione uma RICEFW para apontamentos de desenvolvimento',
             });
           }
 
           const created = db.createEntry({
             project_id: projectId,
             item_id: itemId,
+            phase_id: phaseId,
+            activity_type: activityType,
             started_at:
               typeof body.started_at === 'string' && body.started_at
                 ? body.started_at
@@ -271,7 +350,19 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
           const body = await readBody(req);
           const updated = db.updateEntry(id, {
             project_id: body.project_id !== undefined ? Number(body.project_id) : undefined,
-            item_id: body.item_id !== undefined ? Number(body.item_id) : undefined,
+            item_id:
+              body.item_id === null
+                ? null
+                : body.item_id !== undefined
+                  ? Number(body.item_id)
+                  : undefined,
+            phase_id:
+              body.phase_id === null
+                ? null
+                : body.phase_id !== undefined
+                  ? Number(body.phase_id)
+                  : undefined,
+            activity_type: body.activity_type as ActivityType | undefined,
             started_at: typeof body.started_at === 'string' ? body.started_at : undefined,
             ended_at:
               body.ended_at === null || typeof body.ended_at === 'string'
@@ -295,11 +386,15 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
       if (method === 'GET' && pathname === '/api/reports/export') {
         const format = (url.searchParams.get('format') ?? 'csv').toLowerCase();
         const projectIdParam = url.searchParams.get('projectId');
+        const phaseName = url.searchParams.get('phaseName') ?? undefined;
+        const activityType = (url.searchParams.get('activityType') as ActivityType | null) ?? undefined;
         const from = url.searchParams.get('from') ?? undefined;
         const to = url.searchParams.get('to') ?? undefined;
 
         const entries = db.listEntries({
           projectId: projectIdParam ? Number(projectIdParam) : undefined,
+          phaseName,
+          activityType,
           from,
           to,
         });
@@ -309,7 +404,13 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
         if (format === 'json') {
           const payload = {
             exported_at: new Date().toISOString(),
-            filters: { projectId: projectIdParam ? Number(projectIdParam) : null, from: from ?? null, to: to ?? null },
+            filters: {
+              projectId: projectIdParam ? Number(projectIdParam) : null,
+              activityType: activityType ?? null,
+              phaseName: phaseName ?? null,
+              from: from ?? null,
+              to: to ?? null,
+            },
             total_entries: entries.length,
             total_seconds: entries.reduce((s, e) => s + e.duration_seconds, 0),
             total_hours: Number(
@@ -319,7 +420,7 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
           };
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
-            'Content-Disposition': `attachment; filename="horlog-relatorio-${dateStamp}.json"`,
+            'Content-Disposition': `attachment; filename="horlog-sap-relatorio-${dateStamp}.json"`,
             'Access-Control-Allow-Origin': '*',
           });
           res.end(JSON.stringify(payload, null, 2));
@@ -330,7 +431,11 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
           'ID',
           'Data',
           'Projeto',
-          'Item',
+          'Atividade',
+          'Tipo RICEFW',
+          'Codigo',
+          'RICEFW',
+          'Fase',
           'Duracao (HH:MM:SS)',
           'Horas (Decimal)',
           'Origem',
@@ -343,7 +448,11 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
               e.id,
               e.started_at.slice(0, 10),
               e.project_name,
-              e.item_title,
+              ACTIVITY_LABELS[e.activity_type] ?? e.activity_type,
+              e.item_ricefw_type ?? '',
+              e.item_code,
+              e.item_title ?? '',
+              e.phase_name,
               formatDurationHMS(e.duration_seconds),
               formatHoursDecimal(e.duration_seconds),
               e.source === 'timer' ? 'Cronometro' : 'Manual',
@@ -353,10 +462,10 @@ export function createApiServer(db: HorlogDatabase, staticDir = path.resolve(pro
               .join(','),
           ),
         ];
-        return sendCsv(res, `horlog-relatorio-${dateStamp}.csv`, lines.join('\n'));
+        return sendCsv(res, `horlog-sap-relatorio-${dateStamp}.csv`, lines.join('\n'));
       }
 
-      // Serve built frontend for non-API routes (e.g. opening http://127.0.0.1:3456 in a browser)
+      // Serve built frontend for non-API routes
       if (method === 'GET' && !pathname.startsWith('/api/')) {
         if (tryServeStatic(res, pathname, staticDir)) {
           return;

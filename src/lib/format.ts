@@ -1,4 +1,39 @@
-import type { ItemStatus } from '../../shared/types';
+import type { ActivityType, ItemStatus, RicefwType } from '../../shared/types';
+
+export const ACTIVITY_META: Record<
+  ActivityType,
+  { label: string; color: string; badgeClass: string }
+> = {
+  ricefw: {
+    label: 'RICEFW',
+    color: '#6366f1',
+    badgeClass: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+  },
+  reuniao: {
+    label: 'Reunião',
+    color: '#0ea5e9',
+    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  },
+  pausa: {
+    label: 'Pausa',
+    color: '#f59e0b',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  },
+  inatividade: {
+    label: 'Inatividade',
+    color: '#f43f5e',
+    badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  },
+  outra: {
+    label: 'Outra atividade',
+    color: '#94a3b8',
+    badgeClass: 'bg-slate-800 text-slate-300 border-slate-700',
+  },
+};
+
+export function getActivityMeta(type: ActivityType) {
+  return ACTIVITY_META[type] ?? ACTIVITY_META.outra;
+}
 
 export const PROJECT_COLORS = [
   '#6366f1', // Indigo
@@ -12,6 +47,54 @@ export const PROJECT_COLORS = [
   '#f97316', // Orange
   '#64748b', // Slate
 ];
+
+export const RICEFW_TYPES: {
+  value: RicefwType;
+  label: string;
+  shortLabel: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: 'R',
+    label: 'R — Report',
+    shortLabel: 'Report',
+    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  },
+  {
+    value: 'I',
+    label: 'I — Interface',
+    shortLabel: 'Interface',
+    badgeClass: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+  },
+  {
+    value: 'C',
+    label: 'C — Conversion',
+    shortLabel: 'Conversion',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  },
+  {
+    value: 'E',
+    label: 'E — Enhancement',
+    shortLabel: 'Enhancement',
+    badgeClass: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+  },
+  {
+    value: 'F',
+    label: 'F — Form',
+    shortLabel: 'Form',
+    badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  },
+  {
+    value: 'W',
+    label: 'W — Workflow',
+    shortLabel: 'Workflow',
+    badgeClass: 'bg-pink-500/15 text-pink-300 border-pink-500/30',
+  },
+];
+
+export function getRicefwMeta(type: RicefwType) {
+  return RICEFW_TYPES.find((r) => r.value === type) ?? RICEFW_TYPES[3];
+}
 
 export function formatHMS(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));

@@ -1,11 +1,19 @@
 import { useMemo, useState } from 'react';
 import { Clock, Pencil, Plus, Trash2 } from 'lucide-react';
-import type { Project, TimeEntry } from '../../shared/types';
 import {
+  DEFAULT_SAP_PHASES,
+  type ActivityType,
+  type Project,
+  type TimeEntry,
+} from '../../shared/types';
+import {
+  ACTIVITY_META,
   formatDateBR,
   formatDecimalHours,
   formatHMS,
   formatShortDuration,
+  getActivityMeta,
+  getRicefwMeta,
 } from '../lib/format';
 
 interface EntriesViewProps {
@@ -24,18 +32,30 @@ export function EntriesView({
   onDeleteEntry,
 }: EntriesViewProps) {
   const [projectId, setProjectId] = useState<string>('');
+  const [activityType, setActivityType] = useState<string>('');
+  const [phaseName, setPhaseName] = useState<string>('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+
+  const availablePhases = useMemo(() => {
+    const set = new Set<string>(DEFAULT_SAP_PHASES);
+    for (const e of entries) {
+      if (e.phase_name) set.add(e.phase_name);
+    }
+    return Array.from(set);
+  }, [entries]);
 
   const filtered = useMemo(() => {
     return entries.filter((e) => {
       if (projectId && e.project_id !== Number(projectId)) return false;
+      if (activityType && e.activity_type !== activityType) return false;
+      if (phaseName && e.phase_name !== phaseName) return false;
       const day = e.started_at.slice(0, 10);
       if (from && day < from) return false;
       if (to && day > to) return false;
       return true;
     });
-  }, [entries, projectId, from, to]);
+  }, [entries, projectId, activityType, phaseName, from, to]);
 
   const totalSeconds = useMemo(
     () => filtered.reduce((sum, e) => sum + e.duration_seconds, 0),
@@ -48,7 +68,7 @@ export function EntriesView({
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Apontamentos</h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Histórico completo de horas registradas via cronômetro ou lançamento manual
+            Histórico completo de horas em RICEFWs, reuniões, pausas e inatividade
           </p>
         </div>
 
@@ -82,6 +102,38 @@ export function EntriesView({
           </div>
 
           <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Atividade</label>
+            <select
+              value={activityType}
+              onChange={(e) => setActivityType(e.target.value)}
+              className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">Todas as atividades</option>
+              {(Object.keys(ACTIVITY_META) as ActivityType[]).map((key) => (
+                <option key={key} value={key}>
+                  {ACTIVITY_META[key].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Fase (RICEFW)</label>
+            <select
+              value={phaseName}
+              onChange={(e) => setPhaseName(e.target.value)}
+              className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">Todas as fases</option>
+              {availablePhases.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label className="block text-[11px] text-slate-400 mb-1">De</label>
             <input
               type="date"
@@ -101,11 +153,13 @@ export function EntriesView({
             />
           </div>
 
-          {(projectId || from || to) && (
+          {(projectId || activityType || phaseName || from || to) && (
             <button
               type="button"
               onClick={() => {
                 setProjectId('');
+                setActivityType('');
+                setPhaseName('');
                 setFrom('');
                 setTo('');
               }}
@@ -138,67 +192,95 @@ export function EntriesView({
                 <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
                   <th className="py-3 px-4 font-medium">Data</th>
                   <th className="py-3 px-4 font-medium">Projeto / Item</th>
+                  <th className="py-3 px-4 font-medium">Atividade / Fase</th>
                   <th className="py-3 px-4 font-medium">Observações</th>
-                  <th className="py-3 px-4 font-medium">Origem</th>
                   <th className="py-3 px-4 font-medium text-right">Duração</th>
                   <th className="py-3 px-4 font-medium text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70 text-xs">
-                {filtered.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-slate-800/30 transition">
-                    <td className="py-3 px-4 text-slate-300 tabular-nums whitespace-nowrap">
-                      {formatDateBR(entry.started_at)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: entry.project_color }}
-                        />
-                        <span className="text-slate-400">{entry.project_name}</span>
-                      </div>
-                      <p className="text-slate-100 font-medium mt-0.5">{entry.item_title}</p>
-                    </td>
-                    <td className="py-3 px-4 text-slate-400 max-w-xs truncate">
-                      {entry.notes || <span className="text-slate-600">—</span>}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] border ${
-                          entry.source === 'timer'
-                            ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
-                            : 'bg-slate-800 text-slate-300 border-slate-700'
-                        }`}
-                      >
-                        {entry.source === 'timer' ? 'Cronômetro' : 'Manual'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-semibold text-white tabular-nums whitespace-nowrap">
-                      {formatHMS(entry.duration_seconds)}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onEditEntry(entry)}
-                          title="Editar apontamento"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteEntry(entry)}
-                          title="Excluir apontamento"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {filtered.map((entry) => {
+                  const isRicefw = entry.activity_type === 'ricefw';
+                  const actMeta = getActivityMeta(entry.activity_type);
+                  const ricefwMeta = entry.item_ricefw_type
+                    ? getRicefwMeta(entry.item_ricefw_type)
+                    : null;
+
+                  return (
+                    <tr key={entry.id} className="hover:bg-slate-800/30 transition">
+                      <td className="py-3 px-4 text-slate-300 tabular-nums whitespace-nowrap">
+                        {formatDateBR(entry.started_at)}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: entry.project_color }}
+                          />
+                          <span className="text-slate-400">{entry.project_name}</span>
+                        </div>
+                        {isRicefw && entry.item_title ? (
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            {ricefwMeta && (
+                              <span
+                                className={`px-1.5 py-0.2 rounded border text-[10px] font-bold ${ricefwMeta.badgeClass}`}
+                              >
+                                {entry.item_ricefw_type}
+                              </span>
+                            )}
+                            <span className="text-slate-100 font-medium">
+                              {entry.item_code ? `${entry.item_code} — ` : ''}
+                              {entry.item_title}
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-slate-300 font-medium mt-0.5">
+                            Atividade geral do projeto
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {isRicefw ? (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                            {entry.phase_name || 'RICEFW'}
+                          </span>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] border ${actMeta.badgeClass}`}
+                          >
+                            {actMeta.label}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-slate-400 max-w-xs truncate">
+                        {entry.notes || <span className="text-slate-600">—</span>}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-white tabular-nums whitespace-nowrap">
+                        {formatHMS(entry.duration_seconds)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onEditEntry(entry)}
+                            title="Editar apontamento"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteEntry(entry)}
+                            title="Excluir apontamento"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -1,6 +1,6 @@
 import { Pause, Play, Square, Trash2 } from 'lucide-react';
 import type { ActiveTimerState } from '../../shared/types';
-import { formatHMS } from '../lib/format';
+import { formatHMS, getActivityMeta } from '../lib/format';
 
 interface TimerBarProps {
   timer: ActiveTimerState;
@@ -22,6 +22,8 @@ export function TimerBar({
   onChangeNotes,
 }: TimerBarProps) {
   const isRunning = timer.resumedAt !== null;
+  const actMeta = getActivityMeta(timer.activityType);
+  const isRicefw = timer.activityType === 'ricefw';
 
   return (
     <div className="border-b border-indigo-500/30 bg-indigo-950/50 backdrop-blur-md px-5 py-3 flex flex-wrap items-center gap-3 justify-between">
@@ -36,18 +38,32 @@ export function TimerBar({
           />
         </span>
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs text-slate-300">
+          <div className="flex items-center gap-2 text-xs text-slate-300 flex-wrap">
             <span
               className="inline-block w-2 h-2 rounded-full shrink-0"
               style={{ backgroundColor: timer.projectColor }}
             />
             <span className="truncate font-medium">{timer.projectName}</span>
             <span className="text-slate-500">•</span>
-            <span className="text-indigo-300">
+            <span
+              className={`px-1.5 py-0.5 rounded font-semibold text-[11px] border ${
+                isRicefw
+                  ? 'bg-indigo-500/20 text-indigo-200 border-indigo-500/30'
+                  : actMeta.badgeClass
+              }`}
+            >
+              {isRicefw ? timer.phaseName : actMeta.label}
+            </span>
+            <span className="text-slate-500">•</span>
+            <span className={isRunning ? 'text-emerald-300' : 'text-amber-300'}>
               {isRunning ? 'Em execução' : 'Pausado'}
             </span>
           </div>
-          <p className="text-sm font-semibold text-white truncate">{timer.itemTitle}</p>
+          <p className="text-sm font-semibold text-white truncate mt-0.5">
+            {isRicefw
+              ? `${timer.itemCode ? `${timer.itemCode} — ` : ''}${timer.itemTitle}`
+              : `Atividade do projeto: ${actMeta.label}`}
+          </p>
         </div>
       </div>
 
@@ -90,7 +106,7 @@ export function TimerBar({
           type="button"
           onClick={onStopAndSave}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition cursor-pointer shadow-sm"
-          title="Parar e registrar horas"
+          title="Parar e registrar horas na fase"
         >
           <Square className="w-3.5 h-3.5 fill-current" />
           Salvar

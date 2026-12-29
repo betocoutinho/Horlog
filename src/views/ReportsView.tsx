@@ -1,8 +1,20 @@
 import { useMemo, useState } from 'react';
 import { Download, FileJson, FileSpreadsheet } from 'lucide-react';
-import type { Project, TimeEntry } from '../../shared/types';
+import {
+  DEFAULT_SAP_PHASES,
+  type ActivityType,
+  type Project,
+  type RicefwType,
+  type TimeEntry,
+} from '../../shared/types';
 import { api } from '../lib/api';
-import { formatDecimalHours, formatShortDuration } from '../lib/format';
+import {
+  ACTIVITY_META,
+  formatDecimalHours,
+  formatShortDuration,
+  getActivityMeta,
+  getRicefwMeta,
+} from '../lib/format';
 
 interface ReportsViewProps {
   projects: Project[];
@@ -11,18 +23,30 @@ interface ReportsViewProps {
 
 export function ReportsView({ projects, entries }: ReportsViewProps) {
   const [projectId, setProjectId] = useState<string>('');
+  const [activityType, setActivityType] = useState<string>('');
+  const [phaseName, setPhaseName] = useState<string>('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+
+  const availablePhases = useMemo(() => {
+    const set = new Set<string>(DEFAULT_SAP_PHASES);
+    for (const e of entries) {
+      if (e.phase_name) set.add(e.phase_name);
+    }
+    return Array.from(set);
+  }, [entries]);
 
   const filtered = useMemo(() => {
     return entries.filter((e) => {
       if (projectId && e.project_id !== Number(projectId)) return false;
+      if (activityType && e.activity_type !== activityType) return false;
+      if (phaseName && e.phase_name !== phaseName) return false;
       const day = e.started_at.slice(0, 10);
       if (from && day < from) return false;
       if (to && day > to) return false;
       return true;
     });
-  }, [entries, projectId, from, to]);
+  }, [entries, projectId, activityType, phaseName, from, to]);
 
   const grouped = useMemo(() => {
     const map = new Map<
@@ -32,7 +56,18 @@ export function ReportsView({ projects, entries }: ReportsViewProps) {
         project_name: string;
         project_color: string;
         total_seconds: number;
-        items: Map<number, { item_id: number; item_title: string; total_seconds: number; count: number }>;
+        activities: Map<ActivityType, { activity_type: ActivityType; total_seconds: number; count: number }>;
+        items: Map<
+          number,
+          {
+            item_id: number;
+            item_code: string;
+            item_ricefw_type: RicefwType;
+            item_title: string;
+            total_seconds: number;
+            phases: Map<string, { name: string; total_seconds: number; count: number }>;
+          }
+        >;
       }
     >();
 
@@ -44,21 +79,44 @@ export function ReportsView({ projects, entries }: ReportsViewProps) {
           project_name: e.project_name,
           project_color: e.project_color,
           total_seconds: 0,
+          activities: new Map(),
           items: new Map(),
         };
         map.set(e.project_id, proj);
       }
       proj.total_seconds += e.duration_seconds;
 
-      const existingItem = proj.items.get(e.item_id) ?? {
-        item_id: e.item_id,
-        item_title: e.item_title,
-        total_seconds: 0,
-        count: 0,
-      };
-      existingItem.total_seconds += e.duration_seconds;
-      existingItem.count += 1;
-      proj.items.set(e.item_id, existingItem);
+      if (e.activity_type !== 'ricefw' || !e.item_id) {
+        const act = proj.activities.get(e.activity_type) ?? {
+          activity_type: e.activity_type,
+          total_seconds: 0,
+          count: 0,
+        };
+        act.total_seconds += e.duration_seconds;
+        act.count += 1;
+        proj.activities.set(e.activity_type, act);
+        continue;
+      }
+
+      let it = proj.items.get(e.item_id);
+      if (!it) {
+        it = {
+          item_id: e.item_id,
+          item_code: e.item_code,
+          item_ricefw_type: e.item_ricefw_type ?? 'E',
+          item_title: e.item_title ?? 'RICEFW',
+          total_seconds: 0,
+          phases: new Map(),
+        };
+        proj.items.set(e.item_id, it);
+      }
+      it.total_seconds += e.duration_seconds;
+
+      const phKey = e.phase_name || 'Sem fase';
+      const ph = it.phases.get(phKey) ?? { name: phKey, total_seconds: 0, count: 0 };
+      ph.total_seconds += e.duration_seconds;
+      ph.count += 1;
+      it.phases.set(phKey, ph);
     }
 
     return Array.from(map.values()).sort((a, b) => b.total_seconds - a.total_seconds);
@@ -73,6 +131,8 @@ export function ReportsView({ projects, entries }: ReportsViewProps) {
     const url = api.getExportUrl({
       format,
       projectId: projectId ? Number(projectId) : undefined,
+      activityType: activityType ? (activityType as ActivityType) : undefined,
+      phaseName: phaseName || undefined,
       from: from || undefined,
       to: to || undefined,
     });
@@ -88,9 +148,9 @@ export function ReportsView({ projects, entries }: ReportsViewProps) {
     <div className="p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Relatórios</h1>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Relatórios SAP</h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Consolidado por projeto e item com exportação em CSV e JSON
+            Consolidado por projeto, RICEFW, fase e atividades (reuniões, pausas, inatividade)
           </p>
         </div>
 
@@ -128,6 +188,36 @@ export function ReportsView({ projects, entries }: ReportsViewProps) {
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Atividade</label>
+            <select
+              value={activityType}
+              onChange={(e) => setActivityType(e.target.value)}
+              className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">Todas as atividades</option>
+              {(Object.keys(ACTIVITY_META) as ActivityType[]).map((key) => (
+                <option key={key} value={key}>
+                  {ACTIVITY_META[key].label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Fase (RICEFW)</label>
+            <select
+              value={phaseName}
+              onChange={(e) => setPhaseName(e.target.value)}
+              className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">Todas as fases</option>
+              {availablePhases.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </select>
@@ -195,24 +285,69 @@ export function ReportsView({ projects, entries }: ReportsViewProps) {
               </div>
 
               <div className="divide-y divide-slate-800/70">
+                {group.activities.size > 0 && (
+                  <div className="px-5 py-3 bg-slate-950/30 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Outras atividades do projeto
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                      {Array.from(group.activities.values()).map((act) => {
+                        const meta = getActivityMeta(act.activity_type);
+                        return (
+                          <div
+                            key={act.activity_type}
+                            className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 text-xs"
+                          >
+                            <span className="text-slate-200 font-medium">{meta.label}</span>
+                            <span className="font-mono font-semibold text-white tabular-nums">
+                              {formatShortDuration(act.total_seconds)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {Array.from(group.items.values())
                   .sort((a, b) => b.total_seconds - a.total_seconds)
-                  .map((it) => (
-                    <div
-                      key={it.item_id}
-                      className="px-5 py-3 flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <span className="text-slate-200 font-medium">{it.item_title}</span>
-                        <span className="text-slate-500 ml-2">
-                          ({it.count} {it.count === 1 ? 'apontamento' : 'apontamentos'})
-                        </span>
+                  .map((it) => {
+                    const ricefwMeta = getRicefwMeta(it.item_ricefw_type);
+                    return (
+                      <div key={it.item_id} className="px-5 py-3 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-1.5 py-0.2 rounded border text-[10px] font-bold ${ricefwMeta.badgeClass}`}
+                            >
+                              {it.item_ricefw_type}
+                            </span>
+                            <span className="text-slate-100 font-semibold">
+                              {it.item_code ? `${it.item_code} — ` : ''}
+                              {it.item_title}
+                            </span>
+                          </div>
+                          <span className="font-mono font-semibold text-white tabular-nums">
+                            {formatShortDuration(it.total_seconds)}
+                          </span>
+                        </div>
+
+                        <div className="pl-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                          {Array.from(it.phases.values()).map((ph) => (
+                            <div
+                              key={ph.name}
+                              className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-950/60 border border-slate-800/70 text-[11px]"
+                            >
+                              <span className="text-slate-300 truncate">{ph.name}</span>
+                              <span className="font-mono font-semibold text-indigo-300 tabular-nums ml-2">
+                                {formatShortDuration(ph.total_seconds)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <span className="font-mono font-semibold text-slate-200 tabular-nums">
-                        {formatShortDuration(it.total_seconds)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
               </div>
             </div>
           ))}
