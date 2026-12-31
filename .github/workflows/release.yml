@@ -1,4 +1,4 @@
-name: Release Horlog (Windows)
+name: Release Horlog (macOS & Windows)
 
 on:
   push:
@@ -10,6 +10,39 @@ permissions:
   contents: write
 
 jobs:
+  build-mac:
+    name: Build macOS Installer (.dmg / .zip)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build macOS installers
+        run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: horlog-mac
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error
+
   build-win:
     name: Build Windows Installer (.exe)
     runs-on: windows-latest
@@ -47,15 +80,21 @@ jobs:
 
   release:
     name: Sign (SignPath) & Publish GitHub Release
-    needs: [build-win]
+    needs: [build-mac, build-win]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: horlog-mac
+          path: mac-artifacts
+
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
           name: horlog-win
-          path: artifacts
+          path: win-artifacts
 
       - name: Check if SignPath secrets are configured
         id: signpath-check
@@ -79,15 +118,15 @@ jobs:
           signing-policy-slug: release-signing
           github-artifact-id: ${{ needs.build-win.outputs.artifact-id }}
           wait-for-completion: true
-          output-artifact-directory: signed-artifacts
+          output-artifact-directory: signed-win-artifacts
 
-      - name: Select release files (signed if available, otherwise unsigned)
-        id: files
+      - name: Select Windows release files (signed if available, otherwise unsigned)
+        id: win-files
         run: |
-          if ls signed-artifacts/*.exe 1> /dev/null 2>&1; then
-            echo "dir=signed-artifacts" >> "$GITHUB_OUTPUT"
+          if ls signed-win-artifacts/*.exe 1> /dev/null 2>&1; then
+            echo "dir=signed-win-artifacts" >> "$GITHUB_OUTPUT"
           else
-            echo "dir=artifacts" >> "$GITHUB_OUTPUT"
+            echo "dir=win-artifacts" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Create GitHub Release
@@ -98,7 +137,9 @@ jobs:
           body: |
             ## Horlog ${{ github.ref_name }} — Apontamento de Horas SAP RICEFW
 
-            ### Instalador incluído
+            ### Instaladores incluídos
+            - **macOS (Apple Silicon M1/M2/M3/M4):** `Horlog-*-mac-arm64.dmg`
+            - **macOS (Intel):** `Horlog-*-mac-x64.dmg`
             - **Windows (64-bit):** `Horlog-Setup-*-win-x64.exe`
 
             ### Principais recursos
@@ -107,9 +148,11 @@ jobs:
             - Apontamento de **outras atividades do projeto** fora de RICEFW (*Reunião*, *Pausa*, *Inatividade*, *Outra atividade*).
             - **Cronômetro** (Play/Pause/Salvar) e **apontamento manual**.
             - **Dashboard** com visão **Geral** ou **Por Projeto**, gráfico de 14 dias, horas por fase e por atividade.
-            - **Relatórios** com exportação em **CSV** e **JSON** e banco local **SQLite** embutido.
+            - **Relatórios** com exportação em **CSV** e **JSON**, verificação automática de atualizações no GitHub e banco local **SQLite** embutido.
 
             ---
             *Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).*
           files: |
-            ${{ steps.files.outputs.dir }}/*.exe
+            mac-artifacts/*.dmg
+            mac-artifacts/*.zip
+            ${{ steps.win-files.outputs.dir }}/*.exe
