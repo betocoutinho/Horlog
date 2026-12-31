@@ -46,8 +46,6 @@ jobs:
   build-win:
     name: Build Windows Installer (.exe)
     runs-on: windows-latest
-    outputs:
-      artifact-id: ${{ steps.upload-win.outputs.artifact-id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -70,7 +68,6 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Upload Windows artifacts
-        id: upload-win
         uses: actions/upload-artifact@v4
         with:
           name: horlog-win
@@ -79,7 +76,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Sign (SignPath) & Publish GitHub Release
+    name: Publish GitHub Release
     needs: [build-mac, build-win]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -95,39 +92,6 @@ jobs:
         with:
           name: horlog-win
           path: win-artifacts
-
-      - name: Check if SignPath secrets are configured
-        id: signpath-check
-        env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-        run: |
-          if [ -n "$SIGNPATH_API_TOKEN" ] && [ -n "$SIGNPATH_ORGANIZATION_ID" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Sign Windows installer via SignPath Foundation
-        if: steps.signpath-check.outputs.enabled == 'true'
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: horlog
-          signing-policy-slug: release-signing
-          github-artifact-id: ${{ needs.build-win.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed-win-artifacts
-
-      - name: Select Windows release files (signed if available, otherwise unsigned)
-        id: win-files
-        run: |
-          if ls signed-win-artifacts/*.exe 1> /dev/null 2>&1; then
-            echo "dir=signed-win-artifacts" >> "$GITHUB_OUTPUT"
-          else
-            echo "dir=win-artifacts" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -149,10 +113,7 @@ jobs:
             - **Cronômetro** (Play/Pause/Salvar) e **apontamento manual**.
             - **Dashboard** com visão **Geral** ou **Por Projeto**, gráfico de 14 dias, horas por fase e por atividade.
             - **Relatórios** com exportação em **CSV** e **JSON**, verificação automática de atualizações no GitHub e banco local **SQLite** embutido.
-
-            ---
-            *Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).*
           files: |
             mac-artifacts/*.dmg
             mac-artifacts/*.zip
-            ${{ steps.win-files.outputs.dir }}/*.exe
+            win-artifacts/*.exe

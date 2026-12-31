@@ -11,11 +11,12 @@ Aplicativo desktop (Electron + React + TypeScript + SQLite) para apontamento de 
 - **Cronômetro (Play / Pause / Salvar)** + **Apontamento manual de horas**.
 - **Dashboard SAP**: visão **Geral** ou **Por Projeto**, gráfico de 14 dias, horas por fase e distribuição por tipo de atividade.
 - **Relatórios**: exportação em **CSV** e **JSON** filtrados por projeto, atividade, fase e período.
+- **Verificação de atualizações**: consulta automática e manual por novas versões no GitHub Releases.
 - **Banco de dados local SQLite** embutido (100% offline, sem envio de dados externos).
 
 ## Download
 
-Os instaladores para Windows estão disponíveis na página de [Releases](https://github.com/betocoutinho/Horlog/releases).
+Os instaladores para **macOS** (`.dmg` / `.zip`) e **Windows** (`.exe`) estão disponíveis na página de [Releases](https://github.com/betocoutinho/Horlog/releases).
 
 ## Desenvolvimento local
 
@@ -29,18 +30,13 @@ npm run dev
 # Build de produção e iniciar o app desktop
 npm start
 
-# Gerar instalador Windows (.exe)
+# Gerar instaladores locais
+npm run dist:mac
 npm run dist:win
 
 # Rodar testes automatizados da API + SQLite
 npm test
 ```
-
-## Assinatura de Código (Code Signing)
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-Consulte nossa [Política de Assinatura de Código e Privacidade](./CODE_SIGNING_POLICY.md).
 
 ## Licença
 

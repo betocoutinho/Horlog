@@ -1,6 +1,6 @@
 {
   "name": "horlog",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "betocoutinho <robertogmcfilho@gmail.com>",
   "description": "Horlog — Aplicativo desktop para apontamento de horas por projeto e item",
   "main": "dist-electron/main.cjs",
