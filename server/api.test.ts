@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type http from 'node:http';
 import { HorlogDatabase } from './db.js';
 import { createApiServer } from './app.js';
+import { checkForGitHubUpdates, compareSemver } from './updater.js';
 
 let db: HorlogDatabase;
 let server: http.Server;
@@ -178,5 +179,54 @@ describe('Horlog SAP RICEFW + Phases API + SQLite', () => {
     expect(csvText).toContain('Desenho Técnico');
     expect(csvText).toContain('Desenvolvimento');
     expect(csvText).toContain('Reunião');
+  });
+
+  it('compares semver versions and detects newer GitHub releases', async () => {
+    expect(compareSemver('1.0.1', '1.0.0')).toBeGreaterThan(0);
+    expect(compareSemver('v1.10.0', 'v1.2.0')).toBeGreaterThan(0);
+    expect(compareSemver('1.0.0', 'v1.0.0')).toBe(0);
+    expect(compareSemver('1.0.0', '2.0.0')).toBeLessThan(0);
+
+    const mockFetchNewer = (async () =>
+      new Response(
+        JSON.stringify({
+          tag_name: 'v1.1.0',
+          name: 'Horlog v1.1.0',
+          body: 'Novidades da versão 1.1.0',
+          html_url: 'https://github.com/betocoutinho/Horlog/releases/tag/v1.1.0',
+          published_at: '2026-12-31T18:00:00Z',
+          assets: [
+            {
+              name: 'Horlog-Setup-1.1.0-win-x64.exe',
+              browser_download_url:
+                'https://github.com/betocoutinho/Horlog/releases/download/v1.1.0/Horlog-Setup-1.1.0-win-x64.exe',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    const newer = await checkForGitHubUpdates('1.0.0', {
+      platform: 'win32',
+      fetchImpl: mockFetchNewer,
+    });
+    expect(newer.has_update).toBe(true);
+    expect(newer.latest_version).toBe('1.1.0');
+    expect(newer.asset_name).toBe('Horlog-Setup-1.1.0-win-x64.exe');
+    expect(newer.download_url).toContain('Horlog-Setup-1.1.0-win-x64.exe');
+
+    const upToDate = await checkForGitHubUpdates('1.1.0', {
+      platform: 'win32',
+      fetchImpl: mockFetchNewer,
+    });
+    expect(upToDate.has_update).toBe(false);
+
+    const offline = await checkForGitHubUpdates('1.0.0', {
+      fetchImpl: (async () => {
+        throw new Error('network error');
+      }) as typeof fetch,
+    });
+    expect(offline.has_update).toBe(false);
+    expect(offline.error).toBeTruthy();
   });
 });

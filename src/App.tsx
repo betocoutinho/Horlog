@@ -6,6 +6,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   Plus,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   ActiveTimerState,
@@ -17,10 +18,12 @@ import type {
   ProjectItem,
   RicefwType,
   TimeEntry,
+  UpdateCheckResult,
 } from '../shared/types';
 import { api } from './lib/api';
 import { getActivityMeta, getStatusMeta } from './lib/format';
 import { TimerBar } from './components/TimerBar';
+import { UpdateBanner } from './components/UpdateBanner';
 import { ProjectModal } from './components/ProjectModal';
 import { ItemModal } from './components/ItemModal';
 import { PhaseModal } from './components/PhaseModal';
@@ -59,6 +62,11 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ message: string; type: 'ok' | 'err' } | null>(null);
+
+  // GitHub updates
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   // Modals
   const [projectModal, setProjectModal] = useState<{ open: boolean; project?: Project | null }>({
@@ -155,6 +163,43 @@ export default function App() {
   useEffect(() => {
     refreshAll(period, dashboardProjectId);
   }, [period, dashboardProjectId, refreshAll]);
+
+  const handleCheckUpdates = useCallback(
+    async (silent = false) => {
+      setCheckingUpdates(true);
+      try {
+        const result = await api.checkUpdates();
+        setUpdateInfo(result);
+        if (result.has_update) {
+          setUpdateDismissed(false);
+          if (!silent) {
+            showToast(`Nova versão disponível: v${result.latest_version}!`);
+          }
+        } else if (!silent) {
+          if (result.error) {
+            showToast(result.error, 'err');
+          } else {
+            showToast(`Você já está na versão mais recente (v${result.current_version}).`);
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(
+            err instanceof Error ? err.message : 'Erro ao verificar atualizações',
+            'err',
+          );
+        }
+      } finally {
+        setCheckingUpdates(false);
+      }
+    },
+    [showToast],
+  );
+
+  // Silent update check on startup
+  useEffect(() => {
+    void handleCheckUpdates(true);
+  }, [handleCheckUpdates]);
 
   // Timer handlers
   async function handleStartTimer(project: Project, item: ProjectItem, phase: ItemPhase) {
@@ -527,8 +572,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Footer quick action */}
-        <div className="p-3 border-t border-slate-800/70">
+        {/* Footer quick actions */}
+        <div className="p-3 border-t border-slate-800/70 space-y-2">
           <button
             type="button"
             onClick={() => setEntryModal({ open: true })}
@@ -538,11 +583,36 @@ export default function App() {
             <Plus className="w-3.5 h-3.5" />
             Apontamento manual
           </button>
+
+          <div className="flex items-center justify-between px-1 pt-0.5 text-[11px] text-slate-500">
+            <span className="tabular-nums">
+              v{updateInfo?.current_version ?? '1.0.0'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCheckUpdates(false)}
+              disabled={checkingUpdates}
+              className="inline-flex items-center gap-1 text-slate-400 hover:text-indigo-300 disabled:opacity-50 transition cursor-pointer"
+              title="Verificar novas versões no GitHub"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${checkingUpdates ? 'animate-spin' : ''}`}
+              />
+              {checkingUpdates ? 'Verificando...' : 'Atualizações'}
+            </button>
+          </div>
         </div>
       </aside>
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {updateInfo && !updateDismissed && (
+          <UpdateBanner
+            update={updateInfo}
+            onDismiss={() => setUpdateDismissed(true)}
+          />
+        )}
+
         {activeTimer && (
           <TimerBar
             timer={activeTimer}

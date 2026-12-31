@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import http from 'node:http';
 import path from 'node:path';
 import { HorlogDatabase } from '../server/db.js';
@@ -28,7 +28,7 @@ async function startEmbeddedApiIfNeeded(): Promise<void> {
 
   const dbPath = path.join(app.getPath('userData'), 'horlog.sqlite');
   db = await HorlogDatabase.open(dbPath);
-  apiServer = createApiServer(db, path.join(__dirname, '../dist'));
+  apiServer = createApiServer(db, path.join(__dirname, '../dist'), app.getVersion());
 
   await new Promise<void>((resolve, reject) => {
     apiServer!.once('error', reject);
@@ -64,6 +64,12 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
+  ipcMain.handle('horlog:open-external', async (_event, url: string) => {
+    if (typeof url === 'string' && /^https:\/\//i.test(url)) {
+      await shell.openExternal(url);
+    }
+  });
+
   await startEmbeddedApiIfNeeded();
   createWindow();
 

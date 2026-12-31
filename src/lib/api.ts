@@ -7,6 +7,7 @@ import type {
   ProjectItem,
   RicefwType,
   TimeEntry,
+  UpdateCheckResult,
 } from '../../shared/types';
 
 declare global {
@@ -14,8 +15,17 @@ declare global {
     horlogDesktop?: {
       platform: string;
       apiBaseUrl: string;
+      openExternal?: (url: string) => Promise<void>;
     };
   }
+}
+
+export function openExternalUrl(url: string): void {
+  if (typeof window !== 'undefined' && window.horlogDesktop?.openExternal) {
+    void window.horlogDesktop.openExternal(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function getApiBase(): string {
@@ -38,6 +48,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Updates
+  checkUpdates(): Promise<UpdateCheckResult> {
+    return request<UpdateCheckResult>('/api/updates/check');
+  },
+
   // Dashboard
   getDashboard(filters?: {
     from?: string;

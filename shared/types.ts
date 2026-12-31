@@ -163,3 +163,17 @@ export interface ActiveTimerState {
   resumedAt: number | null; // epoch ms if currently running, null if paused
   notes: string;
 }
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string | null;
+  has_update: boolean;
+  release_url: string;
+  download_url: string | null;
+  asset_name: string | null;
+  release_name: string;
+  release_notes: string;
+  published_at: string | null;
+  checked_at: string;
+  error?: string;
+}

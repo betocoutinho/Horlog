@@ -2,7 +2,18 @@ import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { HorlogDatabase } from './db.js';
+import { checkForGitHubUpdates } from './updater.js';
 import type { ActivityType, ItemStatus, RicefwType } from '../shared/types.js';
+
+function readPackageVersion(): string {
+  try {
+    const pkgPath = path.resolve(process.cwd(), 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+    return pkg.version ?? '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
 
 const ACTIVITY_LABELS: Record<ActivityType, string> = {
   ricefw: 'RICEFW',
@@ -101,6 +112,7 @@ function formatDurationHMS(seconds: number): string {
 export function createApiServer(
   db: HorlogDatabase,
   staticDir = path.resolve(process.cwd(), 'dist'),
+  appVersion = readPackageVersion(),
 ): http.Server {
   return http.createServer(async (req, res) => {
     try {
@@ -120,7 +132,13 @@ export function createApiServer(
 
       // Health check
       if (method === 'GET' && pathname === '/api/health') {
-        return sendJson(res, 200, { ok: true, service: 'horlog-api' });
+        return sendJson(res, 200, { ok: true, service: 'horlog-api', version: appVersion });
+      }
+
+      // Check GitHub Releases for updates
+      if (method === 'GET' && pathname === '/api/updates/check') {
+        const result = await checkForGitHubUpdates(appVersion);
+        return sendJson(res, 200, result);
       }
 
       // Dashboard
